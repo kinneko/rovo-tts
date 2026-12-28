@@ -61,7 +61,7 @@ python tools/rovo_serial.py /dev/ttyACM0 "こんにちわ。" out.wav   # 実機
 - `:reset` 声の設定を元に戻す
 - `:next` 次のサンプル文を話す
 - `:bench` 速度を測る
-- `:info` 音声出力と画面の状態、メモリの空きを表示
+- `:info` 音声出力と画面の状態、画面部品のID (GC9107は `009107`)、メモリの空きを表示
 - `:help` 使い方を表示
 
 ほかのボードでは `idf.py menuconfig` の「rovo-tts demo」で音声出力とピンを選びます。

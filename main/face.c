@@ -4,6 +4,7 @@
  *   画面         GalaxyCore GC9107 Datasheet V1.2、Espressif esp_lcd_gc9107 (初期化値)。位置と色の並びは実機で確認
  *   バックライト TI LP5562 Datasheet (SNVS820B) */
 #include "face.h"
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/spi_master.h"
 #include "esp_check.h"
@@ -11,6 +12,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -40,6 +42,7 @@ static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t sent;
 static uint8_t *line;            /* DMA用。16行分 */
 static int now = -1;
+static uint32_t id;
 static esp_err_t err = ESP_ERR_INVALID_STATE;
 
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx) { BaseType_t w = pdFALSE; xSemaphoreGiveFromISR(sent, &w); return w; }
@@ -69,7 +72,29 @@ static esp_err_t backlight(uint8_t level) {   /* 手順は LP5562 データシ�
     for (int i = 0; i < 4; i++) { if ((e = i2c_master_transmit(d, v[i], 2, 100))) return e; vTaskDelay(1); }
     return ESP_OK;
 }
+/* 画面部品のIDを読む。読み出し線がないので、SPIを使い始める前に MOSI を入出力兼用で1ビットずつ動かす。
+ * 命令 DAh, DBh, DCh (Read ID1-3) は GC9107 と ST7735S のデータシートに共通 */
+static uint8_t read_reg(uint8_t c) {
+    uint8_t v = 0;
+    gpio_set_direction(LCD_MOSI, GPIO_MODE_OUTPUT);
+    gpio_set_level(LCD_SCLK, 0); gpio_set_level(LCD_DC, 0); gpio_set_level(LCD_CS, 0);
+    for (int i = 7; i >= 0; i--) { gpio_set_level(LCD_MOSI, c >> i & 1); esp_rom_delay_us(1); gpio_set_level(LCD_SCLK, 1); esp_rom_delay_us(1); if (!i) gpio_set_direction(LCD_MOSI, GPIO_MODE_INPUT); gpio_set_level(LCD_SCLK, 0); }
+    gpio_set_level(LCD_DC, 1);
+    for (int i = 0; i < 8; i++) { esp_rom_delay_us(1); v = v << 1 | gpio_get_level(LCD_MOSI); gpio_set_level(LCD_SCLK, 1); esp_rom_delay_us(1); gpio_set_level(LCD_SCLK, 0); }
+    gpio_set_level(LCD_CS, 1); esp_rom_delay_us(1);
+    return v;
+}
+static uint32_t read_id(void) {
+    const int out[] = {LCD_SCLK, LCD_CS, LCD_DC, LCD_RST};
+    for (int i = 0; i < 4; i++) { gpio_reset_pin(out[i]); gpio_set_level(out[i], out[i] != LCD_SCLK); gpio_set_direction(out[i], GPIO_MODE_OUTPUT); }
+    gpio_reset_pin(LCD_MOSI);
+    gpio_set_level(LCD_RST, 0); vTaskDelay(2); gpio_set_level(LCD_RST, 1); vTaskDelay(pdMS_TO_TICKS(120) + 1);
+    uint32_t a = read_reg(0xDA), b = read_reg(0xDB), c = read_reg(0xDC);
+    return a << 16 | b << 8 | c;
+}
+uint32_t face_id(void) { return id; }
 esp_err_t face_init(void) {
+    id = read_id();
     esp_lcd_panel_io_handle_t io;
     spi_bus_config_t bc = {.sclk_io_num = LCD_SCLK, .mosi_io_num = LCD_MOSI, .miso_io_num = -1, .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = ROWS * W * 2};
     esp_lcd_panel_io_spi_config_t ic = {.cs_gpio_num = LCD_CS, .dc_gpio_num = LCD_DC, .spi_mode = 0, .pclk_hz = 40000000, .trans_queue_depth = 4, .on_color_trans_done = on_sent, .lcd_cmd_bits = 8, .lcd_param_bits = 8};

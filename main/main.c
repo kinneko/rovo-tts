@@ -22,8 +22,10 @@
 #ifdef CONFIG_DEMO_ATOMS3R
 static esp_err_t panel_err;
 #define PANEL esp_err_to_name(panel_err)
+#define PANEL_ID (unsigned)face_id()
 #else
 #define PANEL "なし"
+#define PANEL_ID 0u
 #endif
 #define BLK 240                         /* 10ms */
 enum { PORT_UART, PORT_USB, PORT_N };
@@ -160,7 +162,7 @@ static void line(char *s) {
 #ifdef CONFIG_DEMO_ATOMS3R
     else if (!strcmp(s, ":next")) next_sample();
 #endif
-    else if (!strcmp(s, ":info")) say("OK 音声出力:%s 画面:%s 作業領域%u スタック残り最小%u 内蔵RAM空き%u バイト\n", esp_err_to_name(audio_err), PANEL, (unsigned)sizeof tts, (unsigned)uxTaskGetStackHighWaterMark(NULL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    else if (!strcmp(s, ":info")) say("OK 音声出力:%s 画面:%s(ID %06X) 作業領域%u スタック残り最小%u 内蔵RAM空き%u バイト\n", esp_err_to_name(audio_err), PANEL, PANEL_ID, (unsigned)sizeof tts, (unsigned)uxTaskGetStackHighWaterMark(NULL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     else { help(); say(strcmp(s, ":help") ? "ERR 知らない命令です\n" : "OK\n"); }
 }
 void app_main(void) {
