@@ -1,0 +1,6 @@
+build*/
+sdkconfig
+sdkconfig.old
+host/rovo
+*.wav
+__pycache__/

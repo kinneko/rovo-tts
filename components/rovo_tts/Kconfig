@@ -1,0 +1,7 @@
+menu "rovo-tts"
+    config ROVO_TTS_IRAM
+        bool "合成ループを内蔵RAM(IRAM)に置く"
+        default y
+        help
+            1サンプルごとに実行される関数を内蔵RAMに置き、フラッシュ読み出しの待ちを避けます。
+endmenu

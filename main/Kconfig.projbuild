@@ -1,0 +1,43 @@
+menu "rovo-tts demo"
+    choice DEMO_BOARD
+        prompt "音声出力"
+        default DEMO_ECHO_BASE
+        config DEMO_ECHO_BASE
+            bool "M5Stack ATOM S3R + ATOMIC ECHO BASE"
+        config DEMO_GENERIC
+            bool "I2Sアンプ (MAX98357A など、I2C設定が不要なもの)"
+        config DEMO_NONE
+            bool "なし (:wav で波形をPCへ送る)"
+    endchoice
+    config DEMO_ATOMS3R
+        bool "ATOM S3R の画面とボタンを使う"
+        depends on DEMO_ECHO_BASE
+        default y
+        help
+            ロボットの顔を表示し、画面(ボタン)を押すとサンプル文を順に話します。
+            ATOM S3 (Rなし) はピンが違うため未対応です。
+    config DEMO_BCLK
+        int "BCLK のGPIO"
+        default 8 if DEMO_ECHO_BASE
+        default 15
+    config DEMO_WS
+        int "WS(LRCLK) のGPIO"
+        default 6 if DEMO_ECHO_BASE
+        default 16
+    config DEMO_DOUT
+        int "DOUT(アンプ・コーデックの入力) のGPIO"
+        default 5 if DEMO_ECHO_BASE
+        default 7
+    config DEMO_SDA
+        int "I2C SDA のGPIO"
+        depends on DEMO_ECHO_BASE
+        default 38
+    config DEMO_SCL
+        int "I2C SCL のGPIO"
+        depends on DEMO_ECHO_BASE
+        default 39
+    config DEMO_VOLUME
+        int "起動時の音量 [%]"
+        range 0 100
+        default 50
+endmenu

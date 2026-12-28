@@ -1,0 +1,2 @@
+# エミュレータでの確認用。:wav で波形を取り出す
+CONFIG_DEMO_NONE=y
