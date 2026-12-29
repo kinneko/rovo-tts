@@ -5,9 +5,9 @@ Tiny Japanese TTS for ESP32-S3. Pure C vocal-tract synthesis with no neural mode
 声道の形を計算して声を作る、ESP32-S3向けの極小日本語TTSです。C言語だけで書かれ、学習済みモデルは要りません。
 かな+アクセント記号を入力すると、ロボットらしい声で話します。声は女声と男声の2種類です。
 
-[![デモ動画 (YouTube)](https://img.youtube.com/vi/wT8-j6D52Zg/hqdefault.jpg)](https://www.youtube.com/watch?v=wT8-j6D52Zg)
+[![デモ動画 (YouTube)](https://img.youtube.com/vi/MjMHj7ShfpY/hqdefault.jpg)](https://www.youtube.com/watch?v=MjMHj7ShfpY)
 
-デモ動画: https://www.youtube.com/watch?v=wT8-j6D52Zg (女声を追加する前のもので、すべて男声です)
+デモ動画: https://www.youtube.com/watch?v=MjMHj7ShfpY (女声と男声の両方が入っています)
 
 - 出力: 24kHz・16bit・モノラル
 - リアルタイム生成: 録音や作り置きの波形は使わず、話すたびにその場で計算
