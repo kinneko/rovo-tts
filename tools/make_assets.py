@@ -36,12 +36,13 @@ def bubble(text):
     else: sys.exit("吹き出しに入りません: " + text)
     for i, l in enumerate(lines): d.text((64*S, (21 + (i-(len(lines)-1)/2)*(size+3))*S), l, font=f, fill=BLACK, anchor="mm")
     return im
+VOICE = {"f": "ROVO_FEMALE", "m": "ROVO_MALE"}
 def main():
     rows = [l.rstrip("\n").split("|") for l in open(R+"tools/samples.txt", encoding="utf-8") if l.strip() and l[0] != "#"]
     ims = [face(0), face(1), face(2), face(0, True), bubble("ボタンを押して！")] + [bubble(r[0]) for r in rows]
     open(R+"main/assets.bin", "wb").write(b"".join(map(pack, ims)))
     with open(R+"main/samples.h", "w", encoding="utf-8") as f:
-        f.write("/* tools/make_assets.py が samples.txt から生成 */\nstatic const char *const SAMPLES[] = {\n" + "".join(f'    "{r[1]}",\n' for r in rows) + "};\n")
+        f.write("/* tools/make_assets.py が samples.txt から生成 */\n#include \"rovo_tts.h\"\nstatic const struct { const char *text; int voice; } SAMPLES[] = {\n" + "".join(f'    {{"{r[1]}", {VOICE[r[2] if len(r) > 2 else "f"]}}},\n' for r in rows) + "};\n")
         f.write("static const uint16_t PALETTE[16] = {" + ", ".join("0x%04X" % ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3) for r, g, b in PAL) + "};\n")
     if len(sys.argv) > 1:                               # 確認用の一覧画像
         n = len(ims) - 4; sh = Image.new("RGB", (4*132, (n+3)//4*132))

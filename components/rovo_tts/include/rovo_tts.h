@@ -7,13 +7,13 @@
 extern "C" {
 #endif
 #define ROVO_FS      24000  /* 出力 */
-#define ROVO_NV      22     /* 口腔側の区間数。内部48kHz → 0.729cm/区間, 全長16.0cm */
-#define ROVO_VP      11     /* 軟口蓋(鼻腔分岐)の区間番号 */
-#define ROVO_NN      15     /* 鼻腔の区間数 */
+#define ROVO_NV      22     /* 口腔側の区間数 (最大)。内部48kHz → 0.729cm/区間。男声22 = 16.0cm, 女声17 = 12.4cm */
+#define ROVO_NN      15     /* 鼻腔の区間数 (最大) */
 #define ROVO_MAXSEG  400
 #define ROVO_MAXCMD  64
 #define ROVO_CTL     24     /* 制御周期 = 24出力サンプル = 1ms */
 
+enum { ROVO_MALE, ROVO_FEMALE, ROVO_VOICES };              /* 声の種類 */
 enum { ART_LIP, ART_TIP, ART_BLADE, ART_DORSUM, ART_N };   /* 唇 舌先 前舌 舌背 */
 
 typedef struct {            /* 1区間の調音目標 */
@@ -30,7 +30,7 @@ typedef struct {            /* 1区間の調音目標 */
 typedef struct { int32_t ms; int16_t ap1000, aa1000; } rovo_cmd_t; /* 藤崎モデルの指令 */
 
 typedef struct {
-    float f0_base;          /* Fb [Hz] */
+    float f0_base;          /* Fb [Hz]。標準は男声88, 女声215 */
     float speed;            /* 1.0 = 標準 */
     float accent;           /* アクセント指令の倍率 */
     float natural;          /* 揺らぎ・息・声の強弱の量。0 = なし, 1 = 標準 */
@@ -48,13 +48,15 @@ typedef struct {
     float R[ROVO_NV], L[ROVO_NV], Rn[ROVO_NN], Ln[ROVO_NN];
     float g1, g2, g3, lipz, nosez, rg, fric, asp, z1, z2, z3, vb; int fpos;
     float lfs, drift, drift1, dip, eff, oqt, oqi, tl, br, shim, pj;   /* 自然さ */
-    uint32_t rnd;
+    float loss, liplp, shelf, vbar, fc, fg, fh1, fh2;
+    uint32_t rnd; uint8_t voice;
 } rovo_t;
 
-void rovo_init(rovo_t *g);
+void rovo_init(rovo_t *g);                            /* 男声・標準の設定にする */
+void rovo_set_voice(rovo_t *g, int voice);            /* 声を選び、設定をその声の標準に戻す */
 int  rovo_set_text(rovo_t *g, const char *utf8);      /* 戻り値: 区間数, <0 エラー */
 int  rovo_render(rovo_t *g, int16_t *out, int n);     /* 戻り値: 生成数, 0 で終了 */
-/* 解析用: 母音の静的断面積 */
+/* 解析用: 母音の静的断面積 (男声) */
 void rovo_vowel_area(int v, float *A);
 #ifdef __cplusplus
 }

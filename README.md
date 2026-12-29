@@ -3,17 +3,17 @@
 Tiny Japanese TTS for ESP32-S3. Pure C vocal-tract synthesis with no neural model: kana + accent marks in, robot voice out.
 
 声道の形を計算して声を作る、ESP32-S3向けの極小日本語TTSです。C言語だけで書かれ、学習済みモデルは要りません。
-かな+アクセント記号を入力すると、ロボットらしい声で話します。
+かな+アクセント記号を入力すると、ロボットらしい声で話します。声は女声と男声の2種類です。
 
 [![デモ動画 (YouTube)](https://img.youtube.com/vi/wT8-j6D52Zg/hqdefault.jpg)](https://www.youtube.com/watch?v=wT8-j6D52Zg)
 
-デモ動画: https://www.youtube.com/watch?v=wT8-j6D52Zg
+デモ動画: https://www.youtube.com/watch?v=wT8-j6D52Zg (女声を追加する前のもので、すべて男声です)
 
 - 出力: 24kHz・16bit・モノラル
 - リアルタイム生成: 録音や作り置きの波形は使わず、話すたびにその場で計算
 - 速度: ESP32-S3 (240MHz) で、音声1秒あたり約0.2秒 (ATOM S3Rで実測)
-- 大きさ: 音声合成の本体は約8.6KB (コード+定数。標準の数学関数を除く)。デモ全体は約315KB
-- 作業メモリ: 約5.4KB (`rovo_t`)。PSRAM不要
+- 大きさ: 音声合成の本体は約10KB (コード+定数。標準の数学関数を除く)。デモ全体は約317KB
+- 作業メモリ: 約5.5KB (`rovo_t`)。PSRAM不要
 - 漢字は読めません。人の声のような自然さはありません
 
 ## 試す (ATOM S3R + ATOMIC ECHO BASE)
@@ -33,11 +33,12 @@ ST7735の個体では動作を確認しておらず、正しく表示されな�
 
 起動するとロボットの顔と「ボタンを押して！」の吹き出しが出ます。
 画面(ボタン)を押すたびに、8つのサンプル文を順に話し、最後まで行くと最初に戻ります。
+3番目と7番目の文は男声、ほかは女声です。
 話している間は声の大きさに合わせて口が動き、ボタンには反応しません。待っている間は、ときどきまばたきします。
 
 ### サンプル文を変える
 
-`tools/samples.txt` に「吹き出しの文|読み」を1行ずつ書き (`/` で改行)、画像を作り直してから書き込みます。Pillowと日本語フォントが必要です。
+`tools/samples.txt` に「吹き出しの文|読み」を1行ずつ書き (`/` で改行。男声にする行は末尾に `|m` を付ける)、画像を作り直してから書き込みます。Pillowと日本語フォントが必要です。
 
 ```
 FONT=/path/to/font.ttf python tools/make_assets.py preview.png
@@ -58,7 +59,8 @@ python tools/rovo_serial.py /dev/ttyACM0 "こんにちわ。" out.wav   # 実機
 
 使える命令:
 
-- `:f0 88` 声の高さ (Hz、40〜400)
+- `:voice f` 女声 (起動時の声)、`:voice m` 男声。声の高さはその声の標準に戻る
+- `:f0 215` 声の高さ (Hz、40〜400。標準は女声215、男声88)
 - `:speed 1.0` 話す速さ (0.4〜3)
 - `:accent 1.0` 抑揚の強さ (0〜3)
 - `:natural 1.0` 声のゆらぎなどの自然さ (0〜2)
@@ -77,7 +79,7 @@ MAX98357AなどのI2Sアンプ用の設定もありますが、実機では未�
 デモに入っているのは、サンプル文の読み (かなとアクセント記号) と、顔と吹き出しの画像だけです。音声データは入っていません。
 
 1. 文を解析し、音の並びと声の高さを決める (約0.3ミリ秒)
-2. 音声を10ミリ秒分ずつ計算し、できた分から順に再生する (10ミリ秒分の計算は最大約2.2ミリ秒)
+2. 音声を10ミリ秒分ずつ計算し、できた分から順に再生する (10ミリ秒分の計算は最大約2.4ミリ秒)
 3. 文の終わりまで、計算と再生を並行して続ける
 
 全文の完成を待たないので、すぐに話し始めます。口の動きも、計算した音の大きさからその場で決めています。
@@ -96,7 +98,8 @@ MAX98357AなどのI2Sアンプ用の設定もありますが、実機では未�
 
 ```
 make -C host
-./host/rovo "こんにちわ。ろぼ'っとです。" out.wav
+./host/rovo "こんにちわ。ろぼ'っとです。" out.wav      # 男声
+./host/rovo -f "こんにちわ。ろぼ'っとです。" out.wav   # 女声
 ```
 
 ## ほかの環境
@@ -120,7 +123,7 @@ make -C host
 static rovo_t tts;
 int16_t buf[240];
 int n;
-rovo_init(&tts);
+rovo_set_voice(&tts, ROVO_FEMALE);   /* 男声は ROVO_MALE */
 if (rovo_set_text(&tts, "こんにちわ。") >= 0)
     while ((n = rovo_render(&tts, buf, 240)) > 0) play(buf, n);
 ```
@@ -138,7 +141,8 @@ if (rovo_set_text(&tts, "こんにちわ。") >= 0)
 ## 出典
 
 - 母音の形の初期値: Arai (2007) の日本語5母音の声道模型
-- 母音の形の調整に使った音声: HTS Voice "NIT ATR503 M001" (名古屋工業大学、CC BY 3.0)
+- 男声の調整に使った音声: HTS Voice "NIT ATR503 M001" (名古屋工業大学、CC BY 3.0)
+- 女声の調整に使った音声: HTS Voice "Mei" (Copyright (c) 2009-2013 Nagoya Institute of Technology、MMDAgent Project Team、[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/))
 - 自動調整の文: ITAコーパス (パブリックドメイン)。聞き取りやすさの判定に音声認識モデル Whisper base を使用
   (モデルや音声は、このリポジトリに含みません)
 - 高さの制御: 藤崎モデル

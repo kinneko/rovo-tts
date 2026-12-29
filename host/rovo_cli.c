@@ -1,4 +1,4 @@
-/* 使い方: rovo "こんにちわ" out.wav [Fb] [speed] [accent] [natural]  /  rovo -v (母音断面積) */
+/* 使い方: rovo [-f] "こんにちわ" out.wav [Fb] [speed] [accent] [natural]  (-f 女声)  /  rovo -v (母音断面積) */
 #include "rovo_tts.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,8 +7,9 @@
 static rovo_t g;
 int main(int c, char **v) {
     if (c > 1 && !strcmp(v[1], "-v")) { float A[ROVO_NV]; for (int i = 0; i < 5; i++) { rovo_vowel_area(i, A); for (int j = 0; j < ROVO_NV; j++) printf("%.4f ", A[j]); puts(""); } return 0; }
-    if (c < 3) { fprintf(stderr, "rovo TEXT out.wav [Fb speed accent natural]\n"); return 1; }
-    rovo_init(&g);
+    int voice = ROVO_MALE; if (c > 1 && !strcmp(v[1], "-f")) { voice = ROVO_FEMALE; c--; v++; }
+    if (c < 3) { fprintf(stderr, "rovo [-f] TEXT out.wav [Fb speed accent natural]\n"); return 1; }
+    rovo_set_voice(&g, voice);
     if (c > 3) g.f0_base = atof(v[3]);
     if (c > 4) g.speed = atof(v[4]);
     if (c > 5) g.accent = atof(v[5]);

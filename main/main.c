@@ -31,6 +31,7 @@ static esp_err_t panel_err;
 enum { PORT_UART, PORT_USB, PORT_N };
 static rovo_t tts;
 static float f0, speed, accent, natural;
+static int voice;
 static const char *tag = "OK";          /* 結果の先頭。ボタンで話したときは BTN */
 static int port;                        /* 返事を返す先 */
 static int volume = CONFIG_DEMO_VOLUME;
@@ -89,9 +90,10 @@ static void mouth(const int16_t *x, int n) {     /* 声の大きさで口を動�
     if (++cnt >= 6) { face_show(peak > 5000 ? FACE_OPEN : peak > 1200 ? FACE_HALF : FACE_CLOSED); peak = cnt = 0; }
 }
 #endif
-static void speak(const char *t, int mode) {
+static void speak(const char *t, int mode, int vo) {
     static int16_t b[BLK];
-    rovo_init(&tts); tts.f0_base = f0; tts.speed = speed; tts.accent = accent; tts.natural = natural;
+    rovo_set_voice(&tts, vo); if (vo == voice) tts.f0_base = f0;   /* 声の高さの設定は、選んでいる声だけに効く */
+    tts.speed = speed; tts.accent = accent; tts.natural = natural;
     int64_t a = esp_timer_get_time(); int r = rovo_set_text(&tts, t); int64_t plan = esp_timer_get_time() - a;
     if (r < 0) { say("ERR %d: かなとアクセント記号だけで入力してください\n", r); return; }
     if (mode == WAV) say("PCM %d\n", ROVO_FS);
@@ -120,7 +122,7 @@ static void speak(const char *t, int mode) {
 #ifdef CONFIG_DEMO_ATOMS3R
 static void next_sample(void) {
     static int i; int n = i; i = (i + 1) % (int)(sizeof SAMPLES / sizeof *SAMPLES);
-    face_bubble(n + 1); say("サンプル%d: %s\n", n + 1, SAMPLES[n]); speak(SAMPLES[n], PLAY); face_bubble(0);
+    face_bubble(n + 1); say("サンプル%d(%s): %s\n", n + 1, SAMPLES[n].voice == ROVO_MALE ? "男声" : "女声", SAMPLES[n].text); speak(SAMPLES[n].text, PLAY, SAMPLES[n].voice); face_bubble(0);
 }
 static void idle(void) {                         /* ボタンの監視と、まばたき */
     static int down; static int64_t blink; int64_t t = esp_timer_get_time();
@@ -134,9 +136,9 @@ static void help(void) {
     say("\nrovo-tts: かなを1行送ると話します。例: こんにちわ。ろぼ'っとです。\n"
         "  ' アクセント核  / 句の境界  、。 ポーズ  ? 疑問\n"
         "  :bench 速度測定   :wav かな 波形をPCへ送る   :info 状態   :next 次のサンプル   :help\n"
-        "  :f0 88   :speed 1.0   :accent 1.0   :natural 1.0   :vol 50   :reset\n");
+        "  :voice f 女声 / m 男声   :f0 215   :speed 1.0   :accent 1.0   :natural 1.0   :vol 50   :reset\n");
 }
-static void defaults(void) { rovo_init(&tts); f0 = tts.f0_base; speed = tts.speed; accent = tts.accent; natural = tts.natural; }
+static void defaults(void) { voice = ROVO_FEMALE; rovo_set_voice(&tts, voice); f0 = tts.f0_base; speed = tts.speed; accent = tts.accent; natural = tts.natural; }
 static void set(const char *n, float *v, float lo, float hi, const char *s) {
     char *e; float x = strtof(s, &e);
     if (e == s || !(x >= lo && x <= hi)) { say("ERR %s は %.1f から %.1f で指定してください\n", n, lo, hi); return; }
@@ -146,12 +148,16 @@ static void line(char *s) {
     while (*s == ' ') s++;
     size_t n = strlen(s); while (n && s[n-1] == ' ') s[--n] = 0;
     if (!n) return;
-    if (*s != ':') { speak(s, PLAY); return; }
+    if (*s != ':') { speak(s, PLAY, voice); return; }
     char *a = strchr(s, ' '); if (a) *a++ = 0; else a = s + n;
-    if (!strcmp(s, ":wav")) speak(a, WAV);
+    if (!strcmp(s, ":wav")) speak(a, WAV, voice);
     else if (!strcmp(s, ":bench")) {
-        speak("めがねを/ふくぬ'のを/さがしている。", BENCH);
-        speak("しろ'いとりが/みずう'みの/うえを/とんでいる。", BENCH);
+        speak("めがねを/ふくぬ'のを/さがしている。", BENCH, voice);
+        speak("しろ'いとりが/みずう'みの/うえを/とんでいる。", BENCH, voice);
+    }
+    else if (!strcmp(s, ":voice")) {
+        if ((*a != 'f' && *a != 'm') || a[1]) { say("ERR voice は f (女声) か m (男声) で指定してください\n"); return; }
+        voice = *a == 'm' ? ROVO_MALE : ROVO_FEMALE; rovo_set_voice(&tts, voice); f0 = tts.f0_base; say("OK voice=%s f0=%.0f\n", a, f0);
     }
     else if (!strcmp(s, ":f0")) set("f0", &f0, 40, 400, a);
     else if (!strcmp(s, ":speed")) set("speed", &speed, .4f, 3, a);
@@ -177,7 +183,7 @@ void app_main(void) {
     for (port = 0; port < PORT_N; port++) { help(); if (audio_err) say("ERR 音声出力を初期化できません: %s\n", esp_err_to_name(audio_err)); say("READY\n"); }
     port = PORT_USB;
 #ifndef CONFIG_DEMO_ATOMS3R
-    speak("こんにちわ。ろぼ'っとです。", PLAY);
+    speak("こんにちわ。ろぼ'っとです。", PLAY, voice);
 #endif
     static char buf[PORT_N][768]; static int len[PORT_N]; static bool over[PORT_N];
     for (;;) {

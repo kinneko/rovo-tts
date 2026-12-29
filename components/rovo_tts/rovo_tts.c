@@ -24,27 +24,36 @@ typedef struct { int8_t art; uint8_t pos10, ac100, ag100, av100, vel100, ng;
 /* art pos  ac  ag  av vel ng  | 閉鎖/持続ms, 解放後ms, 解放後の狭窄, 解放後の声門 */
 /* 全体パラメータの番号 */
 enum { P_NOISE, P_LOSS, P_RG, P_FRONT, P_TILT, P_SHELF, P_LIPLP, P_KPOS_I, P_KPOS_E, P_KPOS_U, P_KPOS_A, P_HW_LIP, P_HW_TIP, P_HW_BLADE, P_HW_DORSUM, P_ART_ON, P_ART_OFF, P_BASE_RATE, P_VBAR, P_ASPG, P_OPENQ, P_NUM };
-#define GPV(n) GP[P_##n]
-#define ROVO_TBL static const
+#define GPV(n) V->gp[P_##n]
+typedef struct {                       /* 声の設定 */
+    float gp[P_NUM]; uint8_t vdiam[5][16]; cons_t ct[NC];
+    uint8_t nv, vp, nn;                /* 口腔側の区間数, 軟口蓋の区間番号, 鼻腔の区間数 */
+    uint8_t blep;                      /* 声門閉鎖の段差を帯域制限する (高い声の濁りを防ぐ) */
+    uint8_t pal_ms, pal_ag, pal_av;    /* 無声拗音のわたり: 長さ, 声門開口, 声帯振動 */
+    float f0, ps, po;                  /* 標準のFb, 狭窄位置の換算 (倍率, ずれ) */
+    float jit, br, gain;               /* 周期の揺らぎ, 息の量, 音量 */
+    float fc[ART_N+1], fg[ART_N+1];    /* 摩擦音の低域カットと利得。器官ごと + 有声の舌先 */
+} voice_t;
 #include "rovo_params.h"
 static const uint8_t VOICELESS[NC] = {[K]=1,[S]=1,[SH]=1,[T]=1,[CH]=1,[TS]=1,[H]=1,[HY]=1,[F]=1,[P]=1};
 static const uint8_t FRICV[NC] = {[S]=1,[SH]=1,[CH]=1,[TS]=1,[HY]=1,[F]=1};
 
-static float DV[5][ROVO_NV];   /* 声門→唇に並べ替え・再標本化した直径[cm] */
-static int dv_ready;
-static void prep(void) {
-    if (dv_ready) return;
-    for (int v = 0; v < 5; v++) for (int i = 0; i < ROVO_NV; i++) {
-        float x = 15.5f - (i + 0.5f) * 16.0f / ROVO_NV;    /* 唇側からの番号 */
+static float DVS[ROVO_VOICES][5][ROVO_NV];   /* 声門→唇に並べ替え・再標本化した直径[cm] */
+static uint8_t dv_ready[ROVO_VOICES];
+static void prep(int voice) {
+    if (dv_ready[voice]) return;
+    const voice_t *V = &VOICES[voice]; float (*DV)[ROVO_NV] = DVS[voice];
+    for (int v = 0; v < 5; v++) for (int i = 0; i < V->nv; i++) {
+        float x = 15.5f - (i + 0.5f) * 16.0f / V->nv;    /* 唇側からの番号 */
         if (x < 0) x = 0;
         if (x > 15) x = 15;
         int j = (int)x; if (j > 14) j = 14;
         float f = x - j;
-        DV[v][i] = 0.1f * (VDIAM[v][j] * (1 - f) + VDIAM[v][j + 1] * f);
+        DV[v][i] = 0.1f * (V->vdiam[v][j] * (1 - f) + V->vdiam[v][j + 1] * f);
     }
-    dv_ready = 1;
+    dv_ready[voice] = 1;
 }
-void rovo_vowel_area(int v, float *A) { prep(); for (int i = 0; i < ROVO_NV; i++) A[i] = 0.7854f * DV[v][i] * DV[v][i]; }
+void rovo_vowel_area(int v, float *A) { prep(0); for (int i = 0; i < ROVO_NV; i++) A[i] = 0.7854f * DVS[0][v][i] * DVS[0][v][i]; }
 
 /* ===== かな → モーラ ===== */
 #define KV(c,v) ((c)*5+(v))
@@ -109,7 +118,7 @@ static rovo_seg_t *put(rovo_t *g, float ms, int base) {
     total += s->ms;
     return s;
 }
-static void setc(rovo_seg_t *s, const cons_t *c, int cid, int v) {
+static void setc(const voice_t *V, rovo_seg_t *s, const cons_t *c, int cid, int v) {
     s->art = c->art; s->pos10 = c->pos10; s->ac100 = c->ac100; s->ag100 = c->ag100;
     s->av100 = c->av100; s->vel100 = c->vel100; s->ng = c->ng;
     if ((cid == K || cid == G)) s->pos10 = (uint8_t)(v == 1 ? GPV(KPOS_I) : v == 3 ? GPV(KPOS_E) : v == 2 ? GPV(KPOS_U) : GPV(KPOS_A));
@@ -132,7 +141,8 @@ int rovo_set_text(rovo_t *g, const char *utf8) {
     mora_t m[MAXM]; memset(m, 0, sizeof m);
     int n = parse(utf8, m); if (n <= 0) return n ? n : -3;
     float fb = g->f0_base, sp = g->speed, ac = g->accent, nat = g->natural;
-    rovo_init(g); g->f0_base = fb; g->speed = sp; g->accent = ac; g->natural = nat;
+    const voice_t *V = &VOICES[g->voice];
+    rovo_set_voice(g, g->voice); g->f0_base = fb; g->speed = sp; g->accent = ac; g->natural = nat;
     static int32_t mt[MAXM + 1];
     total = 0;
     rovo_seg_t *s = put(g, 60*sp, m[0].v); s->av100 = 0; s->ag100 = 5;
@@ -148,7 +158,7 @@ int rovo_set_text(rovo_t *g, const char *utf8) {
         if (q->type == MO_N) {                    /* 撥音: 後続子音に同化 */
             int nc = (!last && m[i+1].type == MO_CV) ? m[i+1].c : C_;
             s = put(g, last ? 120 : 82, q->v); s->vel100 = 60; s->av100 = 90;
-            int a = nc ? CT[nc].art : -1;
+            int a = nc ? V->ct[nc].art : -1;
             if (a == ART_LIP && nc != W && nc != F) { s->art = ART_LIP; s->pos10 = 205; }
             else if (a == ART_TIP || a == ART_BLADE) { if (nc != Y && nc != HY) { s->art = ART_TIP; s->pos10 = 195; s->ac100 = (nc==S||nc==SH)?25:0; } }
             else { s->art = ART_DORSUM; s->pos10 = 125; s->ac100 = (nc==K||nc==G||last)?0:25; }
@@ -156,19 +166,19 @@ int rovo_set_text(rovo_t *g, const char *utf8) {
         }
         if (q->type == MO_Q) {                    /* 促音: 後続子音の構えを保持 */
             int nc = (!last && m[i+1].type == MO_CV) ? m[i+1].c : K;
-            s = put(g, 85, last ? q->v : m[i+1].v); setc(s, &CT[nc], nc, last ? 0 : m[i+1].v);
+            s = put(g, 85, last ? q->v : m[i+1].v); setc(V, s, &V->ct[nc], nc, last ? 0 : m[i+1].v);
             prevdev = 1; continue;
         }
-        const cons_t *c = &CT[q->c]; float clen = 0;
+        const cons_t *c = &V->ct[q->c]; float clen = 0;
         int cb = q->pal ? 1 : q->v;               /* 子音中の母音基盤: 後続母音を先取り */
         if (q->c != C_) {
             float ms = c->clo; int id = q->c;
-            s = put(g, ms, cb); setc(s, c, id, cb); clen = ms;
-            if (id == Z && (i == 0 || m[i-1].type != MO_CV)) { s->ms = s->ms/2; rovo_seg_t *s2 = put(g, 34, cb); setc(s2, c, id, cb); s->ac100 = 0; }
+            s = put(g, ms, cb); setc(V, s, c, id, cb); clen = ms;
+            if (id == Z && (i == 0 || m[i-1].type != MO_CV)) { s->ms = s->ms/2; rovo_seg_t *s2 = put(g, 34, cb); setc(V, s2, c, id, cb); s->ac100 = 0; }
             if (id == Y) s->base = 1;
             if (id == W) s->base = 4;
-            if (c->rel) { s = put(g, c->rel, cb); setc(s, c, id, cb); s->ac100 = c->relac; s->ag100 = c->relag; clen += c->rel; }
-            if (q->pal) { s = put(g, 32, 1); s->art = ART_BLADE; s->pos10 = 160; s->ac100 = 30; if (VOICELESS[id]) { s->ag100 = 12; s->av100 = 50; } clen += 25; }
+            if (c->rel) { s = put(g, c->rel, cb); setc(V, s, c, id, cb); s->ac100 = c->relac; s->ag100 = c->relag; clen += c->rel; }
+            if (q->pal) { int vl = VOICELESS[id]; s = put(g, vl ? V->pal_ms : 32, 1); s->art = ART_BLADE; s->pos10 = 160; s->ac100 = 30; if (vl) { s->ag100 = V->pal_ag; s->av100 = V->pal_av; } clen += vl ? V->pal_ms - 7 : 25; }
         }
         if (q->c != C_) vlen += 0.30f * (55 - clen);
         if (vlen < 45) vlen = 45;   /* モーラ等時性の部分補償 */
@@ -177,7 +187,7 @@ int rovo_set_text(rovo_t *g, const char *utf8) {
         int dev = !prevdev && devoice(m, n, i);
         if (dev) {                                /* 母音の無声化 */
             s = put(g, FRICV[q->c] ? 45 : 50, q->v); s->av100 = 0; s->ag100 = 20;
-            if (FRICV[q->c]) { setc(s, c, q->c, q->v); if (c->rel) s->ac100 = c->relac; s->av100 = 0; }
+            if (FRICV[q->c]) { setc(V, s, c, q->c, q->v); if (c->rel) s->ac100 = c->relac; s->av100 = 0; }
             else { s->ng = 50; if (q->v == 1) { s->art = ART_BLADE; s->pos10 = 160; s->ac100 = 20; } }
         } else put(g, vlen, q->v);
         prevdev = dev;
@@ -212,12 +222,16 @@ int rovo_set_text(rovo_t *g, const char *utf8) {
 }
 
 /* ===== 制御 (1msごと) ===== */
-void rovo_init(rovo_t *g) {
-    prep(); memset(g, 0, sizeof *g);
-    g->f0_base = 88; g->speed = 1; g->accent = 1; g->natural = 1; g->shim = g->pj = 1; g->oqi = 1.0f/GPV(OPENQ); g->rnd = 0x1234567; g->fpos = 20;
+void rovo_init(rovo_t *g) { rovo_set_voice(g, ROVO_MALE); }
+void rovo_set_voice(rovo_t *g, int voice) {
+    if (voice < 0 || voice >= ROVO_VOICES) voice = ROVO_MALE;
+    const voice_t *V = &VOICES[voice];
+    prep(voice); memset(g, 0, sizeof *g); g->voice = voice;
+    g->loss = GPV(LOSS); g->liplp = GPV(LIPLP); g->shelf = GPV(SHELF); g->vbar = GPV(VBAR); g->fg = 1;
+    g->f0_base = V->f0; g->speed = 1; g->accent = 1; g->natural = 1; g->shim = g->pj = 1; g->oqi = 1.0f/GPV(OPENQ); g->rnd = 0x1234567; g->fpos = V->nv - 2;
     g->w[2] = g->w1[2] = 1; g->g1 = 1;
-    for (int i = 0; i < ART_N; i++) { g->pos[i] = 19.5f; g->ac[i] = 1; }
-    for (int i = 1; i < ROVO_NN; i++) { float a = NAREA[i-1], b = NAREA[i]; g->kn[i] = (a-b)/(a+b); }
+    for (int i = 0; i < ART_N; i++) { g->pos[i] = 19.5f * V->ps; g->ac[i] = 1; }
+    for (int i = 1; i < V->nn; i++) { float a = NAREA[i-1], b = NAREA[i]; g->kn[i] = (a-b)/(a+b); }
 }
 static inline float rndf(rovo_t *g) { g->rnd = g->rnd * 1664525u + 1013904223u; return (int32_t)g->rnd * (1.0f/2147483648.0f); }
 #define SMOOTH(x1,x,t,c) do{ (x1)+=(c)*((t)-(x1)); (x)+=(c)*((x1)-(x)); }while(0)
@@ -230,6 +244,7 @@ static void f0_step(rovo_t *g) {   /* 藤崎モデル: alpha=3/s, beta=20/s */
     g->t_ms++;
 }
 static int control(rovo_t *g) {
+    const voice_t *V = &VOICES[g->voice]; const int nv = V->nv, vp = V->vp; float (*DV)[ROVO_NV] = DVS[g->voice];
     while (g->t_ms < 0) f0_step(g);
     if (g->seg_left <= 0) { if (++g->iseg >= g->nseg) return 0; g->seg_left = g->seg[g->iseg].ms; }
     g->seg_left--;
@@ -241,7 +256,7 @@ static int control(rovo_t *g) {
     for (int a = 0; a < ART_N; a++) {
         int on = a == s->art;
         if (on) {
-            float pt = s->pos10 * 0.1f, at = s->ac100 * 0.01f;
+            float pt = s->pos10 * 0.1f * V->ps + V->po, at = s->ac100 * 0.01f;
             float c = g->act[a] < 0.1f ? 1.0f : 0.15f;
             g->pos[a] += c * (pt - g->pos[a]); g->ac[a] += c * (at - g->ac[a]);
         }
@@ -252,15 +267,15 @@ static int control(rovo_t *g) {
     SMOOTH(g->vel1, g->vel, s->vel100 * 0.01f, 0.13f);
     g->ng += 0.2f * (s->ng * 0.01f - g->ng);
     /* 形状 = 母音基盤 x 狭窄 */
-    const float HW[ART_N] = {GPV(HW_LIP), GPV(HW_TIP), GPV(HW_BLADE), GPV(HW_DORSUM)};
-    float An[ROVO_NV], amin = 9; int imin = ROVO_NV - 1;
-    for (int i = 0; i < ROVO_NV; i++) {
+    const float HW[ART_N] = {GPV(HW_LIP) * V->ps, GPV(HW_TIP) * V->ps, GPV(HW_BLADE) * V->ps, GPV(HW_DORSUM) * V->ps};
+    float An[ROVO_NV], amin = 9; int imin = nv - 1;
+    for (int i = 0; i < nv; i++) {
         float d = 0; for (int v = 0; v < 5; v++) d += g->w[v] * DV[v][i];
         An[i] = 0.7854f * d * d;
     }
     for (int a = 0; a < ART_N; a++) if (g->act[a] > 0.01f) {
         int i0 = (int)(g->pos[a] - 2.5f * HW[a]), i1 = (int)(g->pos[a] + 2.5f * HW[a]) + 1;
-        if (i1 > ROVO_NV - 1) i1 = ROVO_NV - 1;
+        if (i1 > nv - 1) i1 = nv - 1;
         for (int i = i0; i <= i1; i++) {
             float x = (i - g->pos[a]) / HW[a]; x *= x;
             float q = 1.12f * g->act[a] * (1.0f / (1.0f + x * x));   /* 平らな底をもつ釣鐘形 */
@@ -268,13 +283,13 @@ static int control(rovo_t *g) {
             if (An[i] > g->ac[a]) An[i] += q * (g->ac[a] - An[i]);
         }
     }
-    for (int i = 0; i < ROVO_NV; i++) { if (An[i] < 0.0005f) An[i] = 0.0005f; if (i > ROVO_VP && An[i] <= amin) { amin = An[i]; imin = i; } }
+    for (int i = 0; i < nv; i++) { if (An[i] < 0.0005f) An[i] = 0.0005f; if (i > vp && An[i] <= amin) { amin = An[i]; imin = i; } }
     float inv = 1.0f / ROVO_CTL;
-    for (int i = 1; i < ROVO_NV; i++) { float k = (An[i-1]-An[i])/(An[i-1]+An[i]); g->dk[i] = (k - g->k[i]) * inv; }
-    memcpy(g->A, An, sizeof An);
+    for (int i = 1; i < nv; i++) { float k = (An[i-1]-An[i])/(An[i-1]+An[i]); g->dk[i] = (k - g->k[i]) * inv; }
+    memcpy(g->A, An, nv * sizeof *An);
     float vel = g->vel < 0.0005f ? 0.0005f : g->vel;
-    float y = 2.0f / (An[ROVO_VP-1] + An[ROVO_VP] + vel);
-    g->g1 = An[ROVO_VP-1]*y; g->g2 = An[ROVO_VP]*y; g->g3 = vel*y;
+    float y = 2.0f / (An[vp-1] + An[vp] + vel);
+    g->g1 = An[vp-1]*y; g->g2 = An[vp]*y; g->g3 = vel*y;
     g->kn[1] = (vel - NAREA[1]) / (vel + NAREA[1]);
     /* 肺圧: 発話の頭と末尾・ポーズで0へ */
     int quiet = g->iseg == g->nseg - 1 || (g->iseg == 0 && g->seg_left > 25) || QUIET(s);
@@ -283,11 +298,12 @@ static int control(rovo_t *g) {
     float ag = g->ag, U = 3750.0f * sqrtf(g->ps) * ag * amin / sqrtf(ag*ag + amin*amin);
     float re2 = 226.0f * U * U / amin - 3.24e6f;       /* Re=2U/(nu*sqrt(pi*A)), Rec=1800 */
     float fr = re2 > 0 ? re2 * 1.6e-8f : 0; if (fr > 1) fr = 1;
-    g->fric = fr * g->ng * GPV(NOISE); g->fpos = imin + 1 > ROVO_NV - 1 ? ROVO_NV - 1 : imin + 1;
+    if (s->art >= 0) { int a = s->art == ART_TIP && s->av100 ? ART_N : s->art; g->fc = V->fc[a]; g->fg = V->fg[a]; }
+    g->fric = fr * g->ng * GPV(NOISE); g->fpos = imin + 1 > nv - 1 ? nv - 1 : imin + 1;
     float ra = 226.0f * U * U / ag - 3.24e6f; float as = ra > 0 ? ra * 0.8e-9f * GPV(ASPG) : 0;
     g->asp = as > 0.25f ? 0.25f : as;
     g->rg = GPV(RG) - 1.2f * ag;     /* 閉鎖期の値。開放期は tract 側で低下 */
-    g->jit += 0.08f * (rndf(g) * 0.03f - g->jit);
+    g->jit += 0.08f * (rndf(g) * (0.03f * V->jit) - g->jit);
     float lf = g->ph1 + g->ac1 + g->jit;               /* ln F0 = ln Fb + Gp + Ga */
     /* 自然さ: ゆっくりした揺らぎ, 有声子音でのF0低下, 高さに連動した声の張り */
     float nat = g->natural, h = g->ph1 + g->ac1 - 0.45f;
@@ -300,57 +316,65 @@ static int control(rovo_t *g) {
     g->eff = (1 + nat * 0.7f * h) * (1 - 0.13f * nat);                      /* 声の強さ */
     g->oqt = 1.0f / (GPV(OPENQ) * (1 - nat * 0.30f * h));  /* 弱い声ほど開放率が大きい */
     g->tl = GPV(TILT) * (1 + nat * (0.5f * h - 0.12f)); if (g->tl > 0.95f) g->tl = 0.95f;
-    g->br = nat * 0.045f * (1 - 1.2f * h) * g->ps;     /* 息の混じり */
+    g->br = V->br * nat * 0.045f * (1 - 1.2f * h) * g->ps;     /* 息の混じり */
     g->dphase = g->f0_base * expf(lf) * g->pj * (1.0f / ROVO_FS);
     return 1;
 }
 
 /* ===== 音響管 (内部48kHz, Kelly-Lochbaum) ===== */
 #define LOSSN 0.985f
-static inline float tract(rovo_t *g, float in, float fr, float rg) {
-    float *R = g->R, *L = g->L, *k = g->k; const float loss = GPV(LOSS);
+static inline float tract(rovo_t *g, int nv, int vp, int nn, float in, float fr, float rg) {
+    float *R = g->R, *L = g->L, *k = g->k; const float loss = g->loss;
     float pr = R[0], r, d;
     R[0] = in + rg * L[0];
-    for (int i = 1; i < ROVO_VP; i++) { r = R[i]; d = k[i]*(pr-L[i]); R[i] = (pr+d)*loss; L[i-1] = (L[i]+d)*loss; pr = r; }
+    for (int i = 1; i < vp; i++) { r = R[i]; d = k[i]*(pr-L[i]); R[i] = (pr+d)*loss; L[i-1] = (L[i]+d)*loss; pr = r; }
     /* 軟口蓋: 咽頭・口腔・鼻腔の3分岐 */
-    float P = g->g1*pr + g->g2*L[ROVO_VP] + g->g3*g->Ln[0];
-    L[ROVO_VP-1] = P - pr; r = R[ROVO_VP]; R[ROVO_VP] = P - L[ROVO_VP]; pr = r;
+    float P = g->g1*pr + g->g2*L[vp] + g->g3*g->Ln[0];
+    L[vp-1] = P - pr; r = R[vp]; R[vp] = P - L[vp]; pr = r;
     float pn = g->Rn[0]; g->Rn[0] = P - g->Ln[0];
-    for (int i = ROVO_VP+1; i < ROVO_NV; i++) { r = R[i]; d = k[i]*(pr-L[i]); R[i] = (pr+d)*loss; L[i-1] = (L[i]+d)*loss; pr = r; }
+    for (int i = vp+1; i < nv; i++) { r = R[i]; d = k[i]*(pr-L[i]); R[i] = (pr+d)*loss; L[i-1] = (L[i]+d)*loss; pr = r; }
     R[g->fpos] += fr;
-    g->lipz += GPV(LIPLP) * (pr - g->lipz); float b = -0.98f * g->lipz;
-    float out = g->A[ROVO_NV-1] * (pr - b); L[ROVO_NV-1] = b;
+    g->lipz += g->liplp * (pr - g->lipz); float b = -0.98f * g->lipz;
+    float out = g->A[nv-1] * (pr - b); L[nv-1] = b;
     float *Rn = g->Rn, *Ln = g->Ln; pr = pn;
-    for (int i = 1; i < ROVO_NN; i++) { r = Rn[i]; d = g->kn[i]*(pr-Ln[i]); Rn[i] = (pr+d)*LOSSN; Ln[i-1] = (Ln[i]+d)*LOSSN; pr = r; }
-    g->nosez += GPV(LIPLP) * (pr - g->nosez); b = -0.95f * g->nosez;
-    out += NAREA[ROVO_NN-1] * (pr - b); Ln[ROVO_NN-1] = b;
+    for (int i = 1; i < nn; i++) { r = Rn[i]; d = g->kn[i]*(pr-Ln[i]); Rn[i] = (pr+d)*LOSSN; Ln[i-1] = (Ln[i]+d)*LOSSN; pr = r; }
+    g->nosez += g->liplp * (pr - g->nosez); b = -0.95f * g->nosez;
+    out += NAREA[nn-1] * (pr - b); Ln[nn-1] = b;
     return out;
 }
 int HOT rovo_render(rovo_t *g, int16_t *out, int n) {
+    const voice_t *V = &VOICES[g->voice]; const int nv = V->nv, vp = V->vp, nn = V->nn, blep = V->blep;
+    const float js = 0.05f * V->jit, jp = 0.008f * V->jit, gain = V->gain;
     int c = 0;
     for (; c < n; c++) {
         if (g->ctl == 0) { if (!control(g)) break; g->ctl = ROVO_CTL; }
         g->ctl--;
-        for (int i = 1; i < ROVO_NV; i++) g->k[i] += g->dk[i];
+        for (int i = 1; i < nv; i++) g->k[i] += g->dk[i];
         /* 声帯: 声門流の微分 (x^2(1-x)形), 開放率0.6 + 傾斜LPF */
         g->phase += g->dphase; if (g->phase >= 1) {
             g->phase -= 1; g->oqi = g->oqt;                        /* 周期ごとの揺らぎ */
-            g->shim = g->eff * (1 + g->natural * 0.05f * rndf(g)); g->pj = 1 + g->natural * 0.008f * rndf(g);
+            g->shim = g->eff * (1 + g->natural * js * rndf(g)); g->pj = 1 + g->natural * jp * rndf(g);
             g->dphase *= g->pj; }
         float x = g->phase * g->oqi, v = 0, md = 0.4f;
         if (x < 1) { v = x*(2 - 3*x); md = 1.0f; }
+        if (blep) {                                                /* 閉鎖の段差を前後1サンプルでならす */
+            float dx = g->dphase * g->oqi, t = x - 1;
+            if (t > -dx && t < dx) { t /= dx; if (t < 0) v += 0.5f*(1+t)*(1+t); else v -= 0.5f*(1-t)*(1-t); }
+        }
         float nz = rndf(g);
         float src = v * g->av * g->shim;
         g->tilt += g->tl * (src - g->tilt);
         float e = g->tilt + nz * (g->asp * (g->av > 0.3f ? md : 1.0f) + g->br * g->av * (x < 1 ? 0.3f + 4.7f * x*x*(1-x) : 0.3f));
-        float fr = rndf(g) * g->fric * (g->av > 0.3f ? md : 1.0f);
+        float fz = rndf(g);                                        /* 摩擦音の低い成分を削る (fc=0 なら素通し) */
+        g->fh1 += g->fc * (fz - g->fh1); fz -= g->fh1; g->fh2 += g->fc * (fz - g->fh2); fz -= g->fh2;
+        float fr = fz * g->fg * g->fric * (g->av > 0.3f ? md : 1.0f);
         float rg = x < 1 ? g->rg - 0.16f : g->rg;                  /* 開放期は声門側で減衰 */
-        float y0 = tract(g, e, fr, rg), y1 = tract(g, e, fr, rg);
+        float y0 = tract(g, nv, vp, nn, e, fr, rg), y1 = tract(g, nv, vp, nn, e, fr, rg);
         float y = 0.25f*g->z1 + 0.5f*y0 + 0.25f*y1; g->z1 = y1;   /* 間引き */
-        g->vb += 0.06f * (src - g->vb); y += GPV(VBAR) * g->vb;        /* 閉鎖中のボイスバー(頸壁放射) */
+        g->vb += 0.06f * (src - g->vb); y += g->vbar * g->vb;        /* 閉鎖中のボイスバー(頸壁放射) */
         g->z2 += 0.012f * (y - g->z2); y -= g->z2;                 /* DC/超低域除去 */
-        g->z3 += 0.10f * (y - g->z3); y -= GPV(SHELF) * g->z3;         /* 低域の棚形減衰 (約400Hz以下) */
-        y *= 4800.0f; if (y > 32000) y = 32000; if (y < -32000) y = -32000;
+        g->z3 += 0.10f * (y - g->z3); y -= g->shelf * g->z3;         /* 低域の棚形減衰 (約400Hz以下) */
+        y *= gain; if (y > 32000) y = 32000; if (y < -32000) y = -32000;
         out[c] = (int16_t)y;
     }
     return c;
