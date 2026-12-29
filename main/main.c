@@ -120,9 +120,10 @@ static void speak(const char *t, int mode, int vo) {
     say("%s 音声%.2f秒 合成%.0fms RTF=%.3f 10msあたり最大%.2fms 解析%.2fms\n", tag, s, sum / 1e3, sum / 1e6 / s, mx / 1e3, plan / 1e3);
 }
 #ifdef CONFIG_DEMO_ATOMS3R
-static void next_sample(void) {
-    static int i; int n = i; i = (i + 1) % (int)(sizeof SAMPLES / sizeof *SAMPLES);
-    face_bubble(n + 1); say("サンプル%d(%s): %s\n", n + 1, SAMPLES[n].voice == ROVO_MALE ? "男声" : "女声", SAMPLES[n].text); speak(SAMPLES[n].text, PLAY, SAMPLES[n].voice); face_bubble(0);
+static void next_sample(void) {                  /* 1回ごとに1つ。同じ文を女声、次に男声で話す */
+    static int i; int n = i / 2, male = i % 2; i = (i + 1) % (int)(2 * (sizeof SAMPLES / sizeof *SAMPLES));
+    face_bubble(n + 1); say("サンプル%d(%s): %s\n", n + 1, male ? "男声" : "女声", SAMPLES[n]);
+    speak(SAMPLES[n], PLAY, male ? ROVO_MALE : ROVO_FEMALE); face_bubble(0);
 }
 static void idle(void) {                         /* ボタンの監視と、まばたき */
     static int down; static int64_t blink; int64_t t = esp_timer_get_time();
