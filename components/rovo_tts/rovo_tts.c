@@ -32,7 +32,7 @@ typedef struct {                       /* 声の設定 */
     uint8_t pal_ms, pal_ag, pal_av;    /* 無声拗音のわたり: 長さ, 声門開口, 声帯振動 */
     float f0, ps, po;                  /* 標準のFb, 狭窄位置の換算 (倍率, ずれ) */
     float jit, br, gain;               /* 周期の揺らぎ, 息の量, 音量 */
-    float fc[ART_N+1], fg[ART_N+1];    /* 摩擦音の低域カットと利得。器官ごと + 有声の舌先 */
+    float fc[ART_N+2], fg[ART_N+2];    /* 摩擦音の低域カットと利得。器官ごと + 有声の舌先(ず), 有声の前舌(じ) */
 } voice_t;
 #include "rovo_params.h"
 static const uint8_t VOICELESS[NC] = {[K]=1,[S]=1,[SH]=1,[T]=1,[CH]=1,[TS]=1,[H]=1,[HY]=1,[F]=1,[P]=1};
@@ -298,7 +298,7 @@ static int control(rovo_t *g) {
     float ag = g->ag, U = 3750.0f * sqrtf(g->ps) * ag * amin / sqrtf(ag*ag + amin*amin);
     float re2 = 226.0f * U * U / amin - 3.24e6f;       /* Re=2U/(nu*sqrt(pi*A)), Rec=1800 */
     float fr = re2 > 0 ? re2 * 1.6e-8f : 0; if (fr > 1) fr = 1;
-    if (s->art >= 0) { int a = s->art == ART_TIP && s->av100 ? ART_N : s->art; g->fc = V->fc[a]; g->fg = V->fg[a]; }
+    if (s->art >= 0) { int a = s->art; if (s->av100) { if (a == ART_TIP) a = ART_N; else if (a == ART_BLADE && s->ac100 < 20) a = ART_N+1; } g->fc = V->fc[a]; g->fg = V->fg[a]; }
     g->fric = fr * g->ng * GPV(NOISE); g->fpos = imin + 1 > nv - 1 ? nv - 1 : imin + 1;
     float ra = 226.0f * U * U / ag - 3.24e6f; float as = ra > 0 ? ra * 0.8e-9f * GPV(ASPG) : 0;
     g->asp = as > 0.25f ? 0.25f : as;
